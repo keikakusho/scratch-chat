@@ -43,6 +43,7 @@ let pinRequestPending = false;
 let deleteAllMessagesPending = false;
 let pinnedMessageId = null;
 let lockModeActive = false;
+let interactionLocked = false;
 let maintenanceModeActive = false;
 let currentName = anonymousName;
 let joiningName = anonymousName;
@@ -266,6 +267,13 @@ let keySequence = "";
 let usageGuidePreviousFocus;
 
 document.addEventListener("keydown", (event) => {
+  if (interactionLocked) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    keySequence = "";
+    return;
+  }
+
   const target = event.target;
   const isEditing = target instanceof HTMLElement &&
     (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -303,11 +311,12 @@ document.addEventListener("keydown", (event) => {
     send({ type: "admin-enable" });
     keySequence = "";
   }
-});
+}, true);
 
 function updateMaintenanceMode(enabled) {
   maintenanceModeActive = enabled === true;
-  document.querySelector("#maintenance-screen").hidden = !maintenanceModeActive || isAdmin;
+  document.querySelector("#maintenance-screen").hidden =
+    !maintenanceModeActive || isAdmin || interactionLocked;
   adminMaintenanceToggle.querySelector("span").textContent = maintenanceModeActive
     ? "メンテナンスモードを終了"
     : "メンテナンスモードを開始";
@@ -319,8 +328,16 @@ function updateLock(lockedBy) {
   const isLocked = Boolean(lockedBy);
   const isOwner = lockedBy === myId;
   const lockScreen = document.querySelector("#lock-screen");
+  interactionLocked = isLocked && !isOwner;
+  if (interactionLocked) {
+    usageGuide.hidden = true;
+    usageGuidePreviousFocus = undefined;
+    closeAttachmentMenu();
+    closeAdminSettingsMenu();
+  }
   lockScreen.hidden = !isLocked || isOwner;
   document.querySelector("#lock-indicator").hidden = !isOwner;
+  updateMaintenanceMode(maintenanceModeActive);
   adminLockToggle.querySelector("span").textContent = lockModeActive
     ? "ロックモードを終了"
     : "ロックモードを開始";

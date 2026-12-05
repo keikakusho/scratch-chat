@@ -69,8 +69,8 @@ header {
   font-weight: 700;
 }
 #lock-screen {
-  position: absolute;
-  z-index: 2;
+  position: fixed;
+  z-index: 10;
   inset: 0;
   outline: none;
   display: grid;
