@@ -35,6 +35,7 @@ const publicDir = path.join(__dirname, "public");
 const colors = new Set(["red", "blue", "yellow", "green", "black", "white"]);
 const clients = new Map();
 const sessions = new Map();
+let adminResumeToken = null;
 let lockOwnerId = null;
 let maintenanceMode = false;
 let pinnedMessageId = null;
@@ -556,6 +557,7 @@ wss.on("connection", (socket) => {
           client.id = session.id;
           client.isAdmin = session.isAdmin === true;
           client.resumeToken = data.resumeToken;
+          if (client.isAdmin) adminResumeToken ??= client.resumeToken;
         } else {
           client.id = randomUUID();
           client.isAdmin = false;
@@ -598,10 +600,8 @@ wss.on("connection", (socket) => {
 
       if (data.type === "admin-enable") {
         const session = sessions.get(client.resumeToken);
-        if (!session) {
-          sendError(socket, "管理者セッションがありません。");
-          return;
-        }
+        if (!session || adminResumeToken || session.isAdmin || client.isAdmin) return;
+        adminResumeToken = client.resumeToken;
         client.isAdmin = true;
         session.isAdmin = true;
         socket.send(JSON.stringify({ type: "admin-enabled" }));
