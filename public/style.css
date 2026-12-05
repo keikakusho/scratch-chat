@@ -18,6 +18,7 @@ button { cursor: pointer; }
   height: 100dvh;
   margin: auto;
 }
+.panel[hidden] { display: none; }
 
 header {
   position: relative;

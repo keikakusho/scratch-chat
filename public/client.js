@@ -1,5 +1,6 @@
 const status = document.querySelector("#status");
 const participantCount = document.querySelector("#participant-count");
+const chatPanel = document.querySelector(".panel");
 const messagesEl = document.querySelector("#messages");
 const textInput = document.querySelector("#text");
 const fileInput = document.querySelector("#file");
@@ -264,14 +265,24 @@ document.addEventListener("visibilitychange", () => {
 let keySequence = "";
 
 document.addEventListener("keydown", (event) => {
-  if (event.key.length !== 1 || !/^\d$/.test(event.key)) {
+  const target = event.target;
+  const isEditing = target instanceof HTMLElement &&
+    (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+  if (event.key.toLowerCase() === "t" && !event.repeat &&
+      !event.altKey && !event.ctrlKey && !event.metaKey &&
+      (chatPanel.hidden || !isEditing)) {
+    chatPanel.hidden = !chatPanel.hidden;
     keySequence = "";
     return;
   }
 
-  const target = event.target;
-  if (target instanceof HTMLElement &&
-      (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+  if (chatPanel.hidden || event.key.length !== 1 || !/^\d$/.test(event.key)) {
+    keySequence = "";
+    return;
+  }
+
+  if (isEditing) {
     keySequence = "";
     return;
   }
