@@ -38,6 +38,7 @@ let lockOwnerId = null;
 let maintenanceMode = false;
 let pinnedMessageId = null;
 const retentionMs = 72 * 60 * 60 * 1000;
+const keepAliveIntervalMs = 24 * 60 * 60 * 1000;
 const pageSize = 100;
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
@@ -178,6 +179,9 @@ async function deleteFileIfPresent(fileId) {
 }
 
 let cleanupRunning = false;
+let keepAliveRunning = false;
+let lastKeepAliveAt = 0;
+let pendingKeepAliveRowId = null;
 async function deleteExpiredMessages() {
   if (cleanupRunning) return;
   cleanupRunning = true;
@@ -215,15 +219,46 @@ async function deleteExpiredMessages() {
 }
 
 async function keepAppwriteAlive() {
+  if (keepAliveRunning) return;
+  keepAliveRunning = true;
   try {
-    await tables.listRows({
+    if (pendingKeepAliveRowId) {
+      await tables.deleteRow({
+        databaseId: appwriteConfig.databaseId,
+        tableId: appwriteConfig.tableId,
+        rowId: pendingKeepAliveRowId,
+      });
+      pendingKeepAliveRowId = null;
+    }
+    if (Date.now() - lastKeepAliveAt < keepAliveIntervalMs) return;
+
+    const row = await tables.createRow({
       databaseId: appwriteConfig.databaseId,
       tableId: appwriteConfig.tableId,
-      queries: [Query.limit(1)],
-      total: false,
+      rowId: ID.unique(),
+      data: {
+        senderId: "system_keepalive",
+        name: "System",
+        color: "white",
+        text: "ping",
+        replyTo: "",
+        fileId: "",
+        fileName: "",
+        fileMime: "",
+      },
     });
+    lastKeepAliveAt = Date.now();
+    pendingKeepAliveRowId = row.$id;
+    await tables.deleteRow({
+      databaseId: appwriteConfig.databaseId,
+      tableId: appwriteConfig.tableId,
+      rowId: row.$id,
+    });
+    pendingKeepAliveRowId = null;
   } catch (error) {
-    console.error("Appwrite keep-alive read failed:", error);
+    console.error("Appwrite keep-alive write failed:", error);
+  } finally {
+    keepAliveRunning = false;
   }
 }
 
@@ -519,8 +554,10 @@ wss.on("connection", (socket) => {
 
 void deleteExpiredMessages();
 void keepAppwriteAlive();
-setInterval(deleteExpiredMessages, 60 * 60 * 1000);
-setInterval(keepAppwriteAlive, 24 * 60 * 60 * 1000);
+setInterval(() => {
+  void deleteExpiredMessages();
+  void keepAppwriteAlive();
+}, 60 * 60 * 1000);
 
 const port = Number(process.env.PORT) || 3000;
 server.listen(port, "0.0.0.0", () => console.log(`Chat is running at http://localhost:${port}`));
