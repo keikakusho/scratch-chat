@@ -1,6 +1,6 @@
 const status = document.querySelector("#status");
 const participantCount = document.querySelector("#participant-count");
-const chatPanel = document.querySelector(".panel");
+const usageGuide = document.querySelector("#usage-guide");
 const messagesEl = document.querySelector("#messages");
 const textInput = document.querySelector("#text");
 const fileInput = document.querySelector("#file");
@@ -263,6 +263,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let keySequence = "";
+let usageGuidePreviousFocus;
 
 document.addEventListener("keydown", (event) => {
   const target = event.target;
@@ -271,13 +272,23 @@ document.addEventListener("keydown", (event) => {
 
   if (event.key.toLowerCase() === "t" && !event.repeat &&
       !event.altKey && !event.ctrlKey && !event.metaKey &&
-      (chatPanel.hidden || !isEditing)) {
-    chatPanel.hidden = !chatPanel.hidden;
+      (!usageGuide.hidden || !isEditing)) {
+    event.preventDefault();
+    usageGuide.hidden = !usageGuide.hidden;
+    if (usageGuide.hidden) {
+      if (usageGuidePreviousFocus instanceof HTMLElement && usageGuidePreviousFocus.isConnected) {
+        usageGuidePreviousFocus.focus();
+      }
+      usageGuidePreviousFocus = undefined;
+    } else {
+      usageGuidePreviousFocus = document.activeElement;
+      usageGuide.focus();
+    }
     keySequence = "";
     return;
   }
 
-  if (chatPanel.hidden || event.key.length !== 1 || !/^\d$/.test(event.key)) {
+  if (event.key.length !== 1 || !/^\d$/.test(event.key)) {
     keySequence = "";
     return;
   }
