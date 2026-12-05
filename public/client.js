@@ -34,10 +34,8 @@ let socket;
 let reconnectTimer;
 let reconnectDelay = 1000;
 let resumeToken = sessionStorage.getItem("chat-resume-token");
-let appwriteConfig;
-let appwriteSessionPromise;
-let appwriteUserId;
 let pendingUploadedFileId;
+let pendingUploadCleanupToken;
 let pinNextArmed = false;
 let pinRequestPending = false;
 let pinnedMessageId = null;
@@ -148,7 +146,6 @@ async function handleSocketMessage({ data }) {
     pinNextButton.hidden = !isAdmin;
     adminSettings.hidden = !isAdmin;
     updatePinNextButton();
-    appwriteConfig = packet.appwrite;
     resumeToken = packet.resumeToken;
     sessionStorage.setItem("chat-resume-token", resumeToken);
     joined = true;
@@ -184,6 +181,7 @@ async function handleSocketMessage({ data }) {
   } else if (packet.type === "message") {
     if (packet.message.authorId === myId && packet.message.attachment?.fileId === pendingUploadedFileId) {
       pendingUploadedFileId = null;
+      pendingUploadCleanupToken = null;
     }
     if (packet.message.authorId === myId && packet.message.isPinned) {
       pinNextArmed = false;
@@ -232,8 +230,10 @@ async function handleSocketMessage({ data }) {
     }
     if (pendingUploadedFileId) {
       const fileId = pendingUploadedFileId;
+      const cleanupToken = pendingUploadCleanupToken;
       pendingUploadedFileId = null;
-      void discardUploadedFile(fileId);
+      pendingUploadCleanupToken = null;
+      void discardUploadedFile(fileId, cleanupToken);
     }
     status.textContent = packet.message;
   }
@@ -507,75 +507,14 @@ function updatePinnedMessage(messageId = pinnedMessageId) {
   pinnedMessage.hidden = false;
 }
 
-const maxUploadSize = 330 * 1024 * 1024;
-const uploadChunkSize = 5 * 1024 * 1024;
+const maxUploadSize = 50 * 1024 * 1024;
+const maxSourceFileSize = 330 * 1024 * 1024;
 
 function formatUploadError(error) {
   const message = error instanceof Error ? error.message : String(error);
   const name = error instanceof Error ? error.name : typeof error;
   const httpStatus = Number.isInteger(error?.status) ? error.status : "unavailable";
-  const endpoint = appwriteConfig?.endpoint || "unavailable";
-  const bucketId = appwriteConfig?.bucketId || "unavailable";
-  const uploadUrl = appwriteConfig
-    ? `${endpoint}/storage/buckets/${encodeURIComponent(bucketId)}/files`
-    : "unavailable";
-  return `${name}: ${message} (HTTP status: ${httpStatus}; URL: ${uploadUrl}; endpoint: ${endpoint}; bucketId: ${bucketId})`;
-}
-
-async function appwriteJson(path, options = {}) {
-  const response = await fetch(`${appwriteConfig.endpoint}${path}`, {
-    ...options,
-    credentials: "include",
-    headers: {
-      "X-Appwrite-Project": appwriteConfig.projectId,
-      ...(options.headers || {}),
-    },
-  });
-  if (!response.ok) {
-    let detail = `Appwrite request failed (${response.status})`;
-    try {
-      const error = await response.json();
-      detail = error.message || detail;
-    } catch {}
-    const error = new Error(detail);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-
-async function ensureAppwriteSession() {
-  if (!appwriteSessionPromise) {
-    appwriteSessionPromise = (async () => {
-      if (!appwriteConfig) throw new Error("Appwriteの接続設定を取得できませんでした。");
-      let session;
-      try {
-        session = await appwriteJson("/account/sessions/current");
-      } catch (error) {
-        if (error.status !== 401) throw error;
-        session = await appwriteJson("/account/sessions/anonymous", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        });
-      }
-      appwriteUserId = session.userId;
-    })().catch((error) => {
-      appwriteSessionPromise = null;
-      throw error;
-    });
-  }
-  await appwriteSessionPromise;
-}
-
-async function getAppwriteJwt() {
-  await ensureAppwriteSession();
-  const result = await appwriteJson("/account/jwt", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  });
-  return result.jwt;
+  return `${name}: ${message} (HTTP status: ${httpStatus}; URL: ${location.origin}/api/upload)`;
 }
 
 function canvasToBlob(canvas, type, quality) {
@@ -686,7 +625,7 @@ async function compressVideo(file) {
       if (recorder.state === "recording") recorder.stop();
     }
     const blob = await result;
-    if (blob.size > maxUploadSize) throw new Error("圧縮後の動画が330MBを超えています。");
+    if (blob.size > maxUploadSize) throw new Error("圧縮後の動画が50MBを超えています。");
     const extension = blob.type.includes("mp4") ? "mp4" : "webm";
     const baseName = file.name.replace(/\.[^.]+$/, "");
     return new File([blob], `${baseName}.${extension}`, { type: blob.type });
@@ -697,69 +636,45 @@ async function compressVideo(file) {
   }
 }
 
-async function uploadToAppwrite(file) {
-  await ensureAppwriteSession();
-  const fileId = crypto.randomUUID().replaceAll("-", "");
-  const totalChunks = Math.ceil(file.size / uploadChunkSize);
-  let uploadId;
+async function uploadFile(file) {
+  const response = await fetch("/api/upload", {
+    method: "POST",
+    headers: {
+      "Content-Type": file.type,
+      "X-Upload-Filename": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  let result;
   try {
-    for (let index = 0; index < totalChunks; index += 1) {
-      const start = index * uploadChunkSize;
-      const end = Math.min(start + uploadChunkSize, file.size);
-      const form = new FormData();
-      form.append("fileId", fileId);
-      form.append("permissions[]", 'read("any")');
-      form.append("permissions[]", `delete("user:${appwriteUserId}")`);
-      form.append("file", file.slice(start, end, file.type), file.name);
-      const headers = { "X-Appwrite-JWT": await getAppwriteJwt() };
-      if (totalChunks > 1) {
-        headers["Content-Range"] = `bytes ${start}-${end - 1}/${file.size}`;
-        if (uploadId) headers["X-Appwrite-ID"] = uploadId;
-      }
-      const response = await fetch(
-        `${appwriteConfig.endpoint}/storage/buckets/${encodeURIComponent(appwriteConfig.bucketId)}/files`,
-        {
-          method: "POST",
-          headers: {
-            "X-Appwrite-Project": appwriteConfig.projectId,
-            ...headers,
-          },
-          credentials: "include",
-          body: form,
-        },
-      );
-      if (!response.ok) {
-        let detail = `Appwriteへのアップロードに失敗しました (${response.status})`;
-        try {
-          const error = await response.json();
-          detail = error.message || detail;
-        } catch {}
-        const error = new Error(detail);
-        error.status = response.status;
-        throw error;
-      }
-      const result = await response.json();
-      uploadId = result.$id || uploadId;
-      status.textContent = `アップロード中 ${Math.round((end / file.size) * 100)}%`;
-    }
-  } catch (error) {
-    await discardUploadedFile(uploadId || fileId);
+    result = await response.json();
+  } catch {
+    result = {};
+  }
+  if (!response.ok) {
+    const error = new Error(result.message || `アップロードに失敗しました (${response.status})`);
+    error.status = response.status;
     throw error;
   }
-  return { fileId: uploadId || fileId, fileName: file.name, fileMime: file.type };
+  if (!result.fileId || !result.fileName || !result.fileMime || !result.cleanupToken) {
+    throw new Error("アップロードサーバーから不完全な応答が返されました。");
+  }
+  return result;
 }
 
-async function discardUploadedFile(fileId) {
+async function discardUploadedFile(fileId, cleanupToken) {
+  if (!cleanupToken) {
+    console.error("Could not remove unattached Appwrite file: missing cleanup token.");
+    return;
+  }
   try {
     const response = await fetch(
-      `${appwriteConfig.endpoint}/storage/buckets/${encodeURIComponent(appwriteConfig.bucketId)}/files/${encodeURIComponent(fileId)}`,
+      `/api/upload/${encodeURIComponent(fileId)}`,
       {
         method: "DELETE",
         headers: {
-          "X-Appwrite-Project": appwriteConfig.projectId,
-          "X-Appwrite-JWT": await getAppwriteJwt(),
+          "X-Upload-Token": cleanupToken,
         },
-        credentials: "include",
       },
     );
     if (!response.ok && response.status !== 404) {
@@ -779,8 +694,8 @@ document.querySelector("#message-form").addEventListener("submit", async (event)
     alert("画像または動画を選択してください。");
     return;
   }
-  if (file && file.size > maxUploadSize) {
-    alert("画像・動画は330MB以下にしてください。");
+  if (file && file.size > maxSourceFileSize) {
+    alert("圧縮前のファイルは330MB以下にしてください。");
     return;
   }
 
@@ -789,21 +704,30 @@ document.querySelector("#message-form").addEventListener("submit", async (event)
     if (file) {
       status.textContent = file.type.startsWith("video/") ? "動画を720pに圧縮中..." : "画像を圧縮中...";
       const preparedFile = file.type.startsWith("video/")
-        ? await compressVideo(file)
+        ? await compressVideo(file).catch((error) => {
+          if (file.size <= maxUploadSize) return file;
+          throw new Error(`動画を圧縮できませんでした。また、元ファイルは50MBを超えています: ${error.message}`);
+        })
         : await compressImage(file);
       if (preparedFile.size > maxUploadSize) {
-        throw new Error("圧縮後のファイルが330MBを超えています。");
+        throw new Error("アップロード可能なファイルサイズは50MB以下です。");
       }
-      uploadedFile = await uploadToAppwrite(preparedFile);
+      status.textContent = "アップロード中...";
+      uploadedFile = await uploadFile(preparedFile);
     }
   } catch (error) {
     status.textContent = formatUploadError(error);
     return;
   }
-  if (uploadedFile) pendingUploadedFileId = uploadedFile.fileId;
-  if (!send({ type: "message", text, ...uploadedFile, replyTo: replyToId })) {
-    if (uploadedFile) await discardUploadedFile(uploadedFile.fileId);
+  if (uploadedFile) {
+    pendingUploadedFileId = uploadedFile.fileId;
+    pendingUploadCleanupToken = uploadedFile.cleanupToken;
+  }
+  const { cleanupToken, ...attachment } = uploadedFile || {};
+  if (!send({ type: "message", text, ...attachment, replyTo: replyToId })) {
+    if (uploadedFile) await discardUploadedFile(uploadedFile.fileId, cleanupToken);
     pendingUploadedFileId = null;
+    pendingUploadCleanupToken = null;
     status.textContent = "接続が切れているため送信できません";
     return;
   }

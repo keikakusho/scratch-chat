@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { Client, ID, Query, Storage, TablesDB } = require("node-appwrite");
+const { InputFile } = require("node-appwrite/file");
 const { WebSocketServer, WebSocket } = require("ws");
 
 const requiredEnv = [
@@ -39,7 +40,9 @@ let maintenanceMode = false;
 let pinnedMessageId = null;
 const retentionMs = 72 * 60 * 60 * 1000;
 const keepAliveIntervalMs = 24 * 60 * 60 * 1000;
+const maxUploadSize = 50 * 1024 * 1024;
 const pageSize = 100;
+const pendingUploadTokens = new Map();
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -57,6 +60,127 @@ function setSecurityHeaders(response) {
   response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' ws: wss: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 }
 
+function sendJson(response, statusCode, data) {
+  response.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  response.end(JSON.stringify(data));
+}
+
+function readUploadBody(request) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let tooLarge = false;
+    const chunks = [];
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxUploadSize) {
+        tooLarge = true;
+        chunks.length = 0;
+      } else if (!tooLarge) {
+        chunks.push(chunk);
+      }
+    });
+    request.on("end", () => {
+      if (tooLarge) {
+        const error = new Error("ファイルは50MB以下にしてください。");
+        error.status = 413;
+        reject(error);
+      } else {
+        resolve(Buffer.concat(chunks, size));
+      }
+    });
+    request.on("error", reject);
+    request.on("aborted", () => reject(new Error("アップロードが中断されました。")));
+  });
+}
+
+async function handleUploadRequest(request, response, pathname) {
+  if (request.method === "POST" && pathname === "/api/upload") {
+    const contentType = (request.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!/^(image|video)\/[a-z0-9.+-]+$/.test(contentType)) {
+      sendJson(response, 415, { message: "画像または動画をアップロードしてください。" });
+      request.resume();
+      return;
+    }
+
+    let fileName;
+    try {
+      fileName = decodeURIComponent(request.headers["x-upload-filename"] || "upload");
+    } catch {
+      sendJson(response, 400, { message: "ファイル名が無効です。" });
+      request.resume();
+      return;
+    }
+    fileName = path.basename(fileName.replace(/\\/g, "/"))
+      .replace(/[\u0000-\u001f\u007f]/g, "")
+      .trim()
+      .slice(0, 255) || "upload";
+
+    const contentLength = Number(request.headers["content-length"]);
+    if (Number.isFinite(contentLength) && contentLength > maxUploadSize) {
+      sendJson(response, 413, { message: "ファイルは50MB以下にしてください。" });
+      request.resume();
+      return;
+    }
+
+    try {
+      const buffer = await readUploadBody(request);
+      if (!buffer.length) {
+        sendJson(response, 400, { message: "ファイルが空です。" });
+        return;
+      }
+      const file = await storage.createFile({
+        bucketId: appwriteConfig.bucketId,
+        fileId: ID.unique(),
+        file: InputFile.fromBuffer(buffer, fileName),
+        permissions: ['read("any")'],
+      });
+      const cleanupToken = randomUUID();
+      pendingUploadTokens.set(file.$id, cleanupToken);
+      sendJson(response, 201, {
+        fileId: file.$id,
+        fileName: file.name,
+        fileMime: file.mimeType || contentType,
+        cleanupToken,
+      });
+    } catch (error) {
+      const statusCode = error.status === 413 ? 413 : error.code ? 502 : 500;
+      console.error("Appwrite file upload failed:", error);
+      sendJson(response, statusCode, { message: error.message || "アップロードに失敗しました。" });
+    }
+    return;
+  }
+
+  const deleteMatch = pathname.match(/^\/api\/upload\/([A-Za-z0-9._-]+)$/);
+  if (request.method === "DELETE" && deleteMatch) {
+    const fileId = deleteMatch[1];
+    const cleanupToken = request.headers["x-upload-token"];
+    if (!cleanupToken || pendingUploadTokens.get(fileId) !== cleanupToken) {
+      sendJson(response, 404, { message: "削除可能なアップロードが見つかりません。" });
+      request.resume();
+      return;
+    }
+    try {
+      await storage.deleteFile({ bucketId: appwriteConfig.bucketId, fileId });
+      pendingUploadTokens.delete(fileId);
+      sendJson(response, 200, { ok: true });
+    } catch (error) {
+      console.error("Could not remove unattached Appwrite file:", error);
+      sendJson(response, error.code === 404 ? 404 : 502, {
+        message: error.message || "アップロード済みファイルを削除できませんでした。",
+      });
+    }
+    return;
+  }
+
+  sendJson(response, request.method === "POST" || request.method === "DELETE" ? 404 : 405, {
+    message: "アップロードAPIのリクエストが無効です。",
+  });
+  request.resume();
+}
+
 const server = http.createServer((request, response) => {
   setSecurityHeaders(response);
   const userAgent = request.headers["user-agent"] || "";
@@ -65,6 +189,10 @@ const server = http.createServer((request, response) => {
     return;
   }
   const pathname = new URL(request.url, "http://localhost").pathname;
+  if (pathname === "/api/upload" || pathname.startsWith("/api/upload/")) {
+    void handleUploadRequest(request, response, pathname);
+    return;
+  }
   if (request.method === "GET" && pathname === "/ping") {
     response.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }).end("OK");
     return;
@@ -308,8 +436,8 @@ async function createMessage(data, client) {
       throw new Error("画像・動画のアップロード情報が無効です。");
     }
     const file = await storage.getFile({ bucketId: appwriteConfig.bucketId, fileId: data.fileId });
-    if (!/^(image|video)\//.test(file.mimeType) || file.sizeOriginal > 330 * 1024 * 1024) {
-      throw new Error("画像・動画は対応形式の330MB以下にしてください。");
+    if (!/^(image|video)\//.test(file.mimeType) || file.sizeOriginal > maxUploadSize) {
+      throw new Error("画像・動画は対応形式の50MB以下にしてください。");
     }
     fileId = file.$id;
     fileName = file.name.slice(0, 255);
@@ -429,11 +557,6 @@ wss.on("connection", (socket) => {
           lockedBy: lockOwnerId,
           maintenanceMode,
           peers: [...clients.values()].filter((peer) => peer.joined && peer !== client).map(({ id }) => id),
-          appwrite: {
-            endpoint: appwriteConfig.endpoint,
-            projectId: appwriteConfig.projectId,
-            bucketId: appwriteConfig.bucketId,
-          },
         }));
         broadcast({ type: "peer-joined", id: client.id }, socket);
         return;
@@ -511,6 +634,7 @@ wss.on("connection", (socket) => {
 
       if (data.type === "message") {
         const message = await createMessage(data, client);
+        pendingUploadTokens.delete(message.attachment?.fileId);
         if (client.pinNextMessage) {
           client.pinNextMessage = false;
           pinnedMessageId = message.id;
