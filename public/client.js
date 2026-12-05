@@ -17,6 +17,7 @@ const adminSettingsMenu = document.querySelector("#admin-settings-menu");
 const adminLockToggle = document.querySelector("#admin-lock-toggle");
 const adminMaintenanceToggle = document.querySelector("#admin-maintenance-toggle");
 const deleteAllMessagesButton = document.querySelector("#delete-all-messages");
+const adminDisableButton = document.querySelector("#admin-disable");
 const pinnedMessage = document.querySelector("#pinned-message");
 const shareButton = document.querySelector("#share");
 const colorSwatches = document.querySelectorAll(".color-swatch");
@@ -211,6 +212,16 @@ async function handleSocketMessage({ data }) {
     adminSettings.hidden = false;
     updateMaintenanceMode(maintenanceModeActive);
     updateDeleteButtons();
+  } else if (packet.type === "admin-disabled") {
+    isAdmin = false;
+    pinNextArmed = false;
+    pinNextButton.hidden = true;
+    pinNextButton.disabled = false;
+    adminSettings.hidden = true;
+    closeAdminSettingsMenu();
+    updateMaintenanceMode(maintenanceModeActive);
+    updateDeleteButtons();
+    status.textContent = "管理者を終了しました";
   } else if (packet.type === "pin-next-state") {
     pinRequestPending = false;
     pinNextArmed = packet.enabled === true;
@@ -517,6 +528,11 @@ adminLockToggle.addEventListener("click", () => {
 
 adminMaintenanceToggle.addEventListener("click", () => {
   if (isAdmin) send({ type: "maintenance-toggle" });
+  closeAdminSettingsMenu();
+});
+
+adminDisableButton.addEventListener("click", () => {
+  if (isAdmin) send({ type: "admin-disable" });
   closeAdminSettingsMenu();
 });
 

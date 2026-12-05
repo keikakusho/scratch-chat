@@ -608,6 +608,20 @@ wss.on("connection", (socket) => {
         return;
       }
 
+      if (data.type === "admin-disable") {
+        const session = sessions.get(client.resumeToken);
+        if (!session || !client.isAdmin || !session.isAdmin) return;
+        client.isAdmin = false;
+        session.isAdmin = false;
+        if (adminResumeToken === client.resumeToken) adminResumeToken = null;
+        if (lockOwnerId === client.id) {
+          lockOwnerId = null;
+          broadcast({ type: "lock", lockedBy: null });
+        }
+        socket.send(JSON.stringify({ type: "admin-disabled" }));
+        return;
+      }
+
       if (data.type === "maintenance-toggle") {
         if (!client.isAdmin) {
           sendError(socket, "メンテナンスモードは管理者だけが切り替えられます。");
