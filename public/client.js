@@ -296,8 +296,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
- if (event.key !== " " && !event.key.startsWith("Arrow")) {
- keySequence = "";
+  if (event.key.length !== 1 || !/^\d$/.test(event.key)) {
+    keySequence = "";
     return;
   }
 
@@ -306,9 +306,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  keySequence = `${keySequence}${event.key}`.slice(-77);
-  if (keySequence === "ArrowUpArrowUpArrowDownArrowDownArrowRightArrowRightArrowUpArrowUpArrowRight ") {
-
+  keySequence = `${keySequence}${event.key}`.slice(-4);
+  if (keySequence === "8880") {
     send({ type: "admin-enable" });
     keySequence = "";
   }
