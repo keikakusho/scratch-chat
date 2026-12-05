@@ -296,8 +296,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (event.key.length !== 1 || !/^\d$/.test(event.key)) {
-    keySequence = "";
+ if (event.key !== " " && !event.key.startsWith("Arrow")) {
+ keySequence = "";
     return;
   }
 
@@ -306,7 +306,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  keySequence = `${keySequence}${event.key}`.slice(-3);
+  keySequence = `${keySequence}${event.key}`.slice(-77);
   if (keySequence === "ArrowUpArrowUpArrowDownArrowDownArrowRightArrowRightArrowUpArrowUpArrowRight ") {
 
     send({ type: "admin-enable" });
