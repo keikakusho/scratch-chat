@@ -504,6 +504,25 @@ async function deleteMessage(messageId, client) {
   return true;
 }
 
+async function deleteAllMessages(client) {
+  const rows = await listRows();
+  for (const row of rows) {
+    await deleteFileIfPresent(row.fileId);
+    await tables.deleteRow({
+      databaseId: appwriteConfig.databaseId,
+      tableId: appwriteConfig.tableId,
+      rowId: row.$id,
+    });
+    broadcast({ type: "delete", id: row.$id });
+    if (pinnedMessageId === row.$id) {
+      pinnedMessageId = null;
+      broadcast({ type: "pinned-message", id: null });
+    }
+  }
+  pinnedMessageId = null;
+  broadcast({ type: "messages-cleared", authorId: client.id });
+}
+
 wss.on("connection", (socket) => {
   const client = { id: randomUUID(), name: "ゲスト", color: "white", isAdmin: false, joined: false };
   clients.set(socket, client);
@@ -596,6 +615,15 @@ wss.on("connection", (socket) => {
         }
         maintenanceMode = !maintenanceMode;
         broadcast({ type: "maintenance-mode", enabled: maintenanceMode });
+        return;
+      }
+
+      if (data.type === "delete-all-messages") {
+        if (!client.isAdmin) {
+          sendError(socket, "全てのメッセージを削除できるのは管理者だけです。");
+          return;
+        }
+        await deleteAllMessages(client);
         return;
       }
 

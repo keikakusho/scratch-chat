@@ -15,6 +15,7 @@ const adminSettingsToggle = document.querySelector("#admin-settings-toggle");
 const adminSettingsMenu = document.querySelector("#admin-settings-menu");
 const adminLockToggle = document.querySelector("#admin-lock-toggle");
 const adminMaintenanceToggle = document.querySelector("#admin-maintenance-toggle");
+const deleteAllMessagesButton = document.querySelector("#delete-all-messages");
 const pinnedMessage = document.querySelector("#pinned-message");
 const shareButton = document.querySelector("#share");
 const colorSwatches = document.querySelectorAll(".color-swatch");
@@ -38,6 +39,7 @@ let pendingUploadedFileId;
 let pendingUploadCleanupToken;
 let pinNextArmed = false;
 let pinRequestPending = false;
+let deleteAllMessagesPending = false;
 let pinnedMessageId = null;
 let lockModeActive = false;
 let maintenanceModeActive = false;
@@ -143,6 +145,8 @@ async function handleSocketMessage({ data }) {
     isAdmin = packet.isAdmin === true;
     pinNextArmed = false;
     pinRequestPending = false;
+    deleteAllMessagesPending = false;
+    deleteAllMessagesButton.disabled = false;
     pinNextButton.hidden = !isAdmin;
     adminSettings.hidden = !isAdmin;
     updatePinNextButton();
@@ -193,6 +197,12 @@ async function handleSocketMessage({ data }) {
   } else if (packet.type === "delete") {
     document.querySelector(`[data-message-id="${CSS.escape(packet.id)}"]`)?.remove();
     if (pinnedMessageId === packet.id) updatePinnedMessage(null);
+  } else if (packet.type === "messages-cleared") {
+    messagesEl.replaceChildren();
+    updatePinnedMessage(null);
+    deleteAllMessagesPending = false;
+    deleteAllMessagesButton.disabled = false;
+    if (packet.authorId === myId) status.textContent = "全てのメッセージを削除しました";
   } else if (packet.type === "admin-enabled") {
     isAdmin = true;
     pinNextButton.hidden = false;
@@ -227,6 +237,10 @@ async function handleSocketMessage({ data }) {
     if (pinRequestPending) {
       pinRequestPending = false;
       updatePinNextButton();
+    }
+    if (deleteAllMessagesPending) {
+      deleteAllMessagesPending = false;
+      deleteAllMessagesButton.disabled = false;
     }
     if (pendingUploadedFileId) {
       const fileId = pendingUploadedFileId;
@@ -465,6 +479,18 @@ adminLockToggle.addEventListener("click", () => {
 adminMaintenanceToggle.addEventListener("click", () => {
   if (isAdmin) send({ type: "maintenance-toggle" });
   closeAdminSettingsMenu();
+});
+
+deleteAllMessagesButton.addEventListener("click", () => {
+  if (!isAdmin || deleteAllMessagesPending) return;
+  if (!confirm("全てのメッセージと添付ファイルを削除します。この操作は取り消せません。よろしいですか？")) return;
+  if (send({ type: "delete-all-messages" })) {
+    deleteAllMessagesPending = true;
+    deleteAllMessagesButton.disabled = true;
+    closeAdminSettingsMenu();
+  } else {
+    status.textContent = "接続が切れているため削除できません";
+  }
 });
 
 attachmentMenuToggle.addEventListener("click", () => {

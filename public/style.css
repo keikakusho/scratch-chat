@@ -322,6 +322,11 @@ textarea {
   cursor: pointer;
 }
 .attachment-menu-items button:hover, .attachment-option:hover { background: #f5f5f5; }
+.attachment-menu-items #delete-all-messages {
+  color: #b42318;
+  background: #fff1f0;
+}
+.attachment-menu-items #delete-all-messages:hover { background: #ffe3e1; }
 .attachment-menu-items svg {
   width: 19px;
   height: 19px;
