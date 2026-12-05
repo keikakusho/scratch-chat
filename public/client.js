@@ -510,6 +510,18 @@ function updatePinnedMessage(messageId = pinnedMessageId) {
 const maxUploadSize = 330 * 1024 * 1024;
 const uploadChunkSize = 5 * 1024 * 1024;
 
+function formatUploadError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const name = error instanceof Error ? error.name : typeof error;
+  const httpStatus = Number.isInteger(error?.status) ? error.status : "unavailable";
+  const endpoint = appwriteConfig?.endpoint || "unavailable";
+  const bucketId = appwriteConfig?.bucketId || "unavailable";
+  const uploadUrl = appwriteConfig
+    ? `${endpoint}/storage/buckets/${encodeURIComponent(bucketId)}/files`
+    : "unavailable";
+  return `${name}: ${message} (HTTP status: ${httpStatus}; URL: ${uploadUrl}; endpoint: ${endpoint}; bucketId: ${bucketId})`;
+}
+
 async function appwriteJson(path, options = {}) {
   const response = await fetch(`${appwriteConfig.endpoint}${path}`, {
     ...options,
@@ -722,7 +734,9 @@ async function uploadToAppwrite(file) {
           const error = await response.json();
           detail = error.message || detail;
         } catch {}
-        throw new Error(detail);
+        const error = new Error(detail);
+        error.status = response.status;
+        throw error;
       }
       const result = await response.json();
       uploadId = result.$id || uploadId;
@@ -783,7 +797,7 @@ document.querySelector("#message-form").addEventListener("submit", async (event)
       uploadedFile = await uploadToAppwrite(preparedFile);
     }
   } catch (error) {
-    status.textContent = error.message;
+    status.textContent = formatUploadError(error);
     return;
   }
   if (uploadedFile) pendingUploadedFileId = uploadedFile.fileId;
