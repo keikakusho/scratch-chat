@@ -291,6 +291,43 @@ function updateLock(lockedBy) {
   if (!lockScreen.hidden) lockScreen.focus();
 }
 
+function appendTextWithLinks(element, text) {
+  const linkPattern = /https?:\/\/[^\s<>"']+|www\.[^\s<>"']+/gi;
+  let cursor = 0;
+  for (const match of text.matchAll(linkPattern)) {
+    let linkText = match[0];
+    while (/[.,!?;:。、「」』）】〉》]$/u.test(linkText)) {
+      linkText = linkText.slice(0, -1);
+    }
+    for (const [opening, closing] of [["(", ")"], ["[", "]"]]) {
+      while (linkText.endsWith(closing) &&
+          [...linkText].filter((character) => character === closing).length >
+          [...linkText].filter((character) => character === opening).length) {
+        linkText = linkText.slice(0, -1);
+      }
+    }
+
+    const href = linkText.startsWith("www.") ? `https://${linkText}` : linkText;
+    let url;
+    try {
+      url = new URL(href);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+
+    element.append(document.createTextNode(text.slice(cursor, match.index)));
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = linkText;
+    element.append(link);
+    cursor = match.index + linkText.length;
+  }
+  element.append(document.createTextNode(text.slice(cursor)));
+}
+
 function renderMessage(message) {
   if (document.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`)) return;
   const article = document.createElement("article");
@@ -323,7 +360,7 @@ function renderMessage(message) {
   if (message.text) {
     const body = document.createElement("p");
     body.className = "message-text";
-    body.textContent = message.text;
+    appendTextWithLinks(body, message.text);
     bubble.append(body);
   }
   if (message.attachment) {

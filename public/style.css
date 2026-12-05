@@ -225,6 +225,8 @@ header {
   font-size: 12px;
 }
 .message-text { margin: 0; white-space: pre-wrap; }
+.message-text a { color: #1672d3; text-decoration: underline; }
+.bubble.black .message-text a { color: #8abfff; }
 .attachment {
   display: block;
   max-width: min(400px, 100%);
