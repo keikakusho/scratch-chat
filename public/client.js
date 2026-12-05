@@ -307,7 +307,8 @@ document.addEventListener("keydown", (event) => {
   }
 
   keySequence = `${keySequence}${event.key}`.slice(-3);
-  if (keySequence === "888") {
+  if (keySequence === "ArrowUpArrowUpArrowDownArrowDownArrowRightArrowRightArrowUpArrowUpArrowRight ") {
+
     send({ type: "admin-enable" });
     keySequence = "";
   }
